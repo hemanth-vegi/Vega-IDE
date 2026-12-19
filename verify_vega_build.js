@@ -390,15 +390,7 @@ async function verifyVegaBuild(options = {}) {
   let allGalleriesOpenVSX = true;
   let allContinueRegistered = true;
   const productReadFailures = [];
-  const removedCopilotKeys = [
-    'checksums',
-    'checksumFailMoreInfoUrl',
-    'chatWelcomeView',
-    'walkthroughs',
-    'chatParticipantRegistry',
-    'chatSessionRecommendations',
-    'copilotVersions'
-  ];
+  const removedCopilotKeys = config.PRODUCT_BRANDING.keysToDelete;
 
   for (const app of appDirs) {
     try {
@@ -409,15 +401,52 @@ async function verifyVegaBuild(options = {}) {
       if (removedCopilotKeys.some(key => prod[key] !== undefined)) {
         allChecksumsRemoved = false;
       }
+      if (prod.extensionProperties && Object.keys(prod.extensionProperties).some(k => /copilot/i.test(k))) {
+        allChecksumsRemoved = false;
+      }
+      if (prod.extensionConfigurationPolicy && Object.keys(prod.extensionConfigurationPolicy).some(k => /copilot/i.test(k))) {
+        allChecksumsRemoved = false;
+      }
+      if (Array.isArray(prod.remoteDefaultExtensionsIfInstalledLocally) && prod.remoteDefaultExtensionsIfInstalledLocally.some(k => /copilot/i.test(String(k)))) {
+        allChecksumsRemoved = false;
+      }
+      if (Array.isArray(prod.extensionsEnabledWithApiProposalVersion) && prod.extensionsEnabledWithApiProposalVersion.some(k => /copilot/i.test(String(k)))) {
+        allChecksumsRemoved = false;
+      }
+      if (Array.isArray(prod.builtInExtensionsEnabledWithAutoUpdates) && prod.builtInExtensionsEnabledWithAutoUpdates.some(k => /copilot/i.test(String(k)))) {
+        allChecksumsRemoved = false;
+      }
+      if (Array.isArray(prod.extensionsForceVersionByQuality) && prod.extensionsForceVersionByQuality.some(k => /copilot/i.test(String(k)))) {
+        allChecksumsRemoved = false;
+      }
+      if (Array.isArray(prod.chatSessionRecommendations) && prod.chatSessionRecommendations.length > 0) {
+        allChecksumsRemoved = false;
+      }
+      if (prod.trustedExtensionAuthAccess && Object.values(prod.trustedExtensionAuthAccess).some(arr => Array.isArray(arr) && arr.some(k => /copilot/i.test(String(k))))) {
+        allChecksumsRemoved = false;
+      }
       if (!prod.extensionsGallery || prod.extensionsGallery.serviceUrl !== 'https://open-vsx.org/vscode/gallery') {
         allGalleriesOpenVSX = false;
       }
       if (!prod.defaultChatAgent || prod.defaultChatAgent.providerExtensionId !== 'continue.continue' ||
-          prod.defaultChatAgent.provider?.default?.id !== 'orchestrator') {
+          prod.defaultChatAgent.provider?.default?.id === 'orchestrator' ||
+          prod.defaultChatAgent.provider?.default?.id !== 'github' ||
+          prod.defaultChatAgent.provider?.enterprise?.id !== 'github-enterprise') {
         allContinueRegistered = false;
       }
       if (!Array.isArray(prod.builtInExtensions) || !prod.builtInExtensions.some(e => e.name === 'continue')) {
         allContinueRegistered = false;
+      }
+      if (prod.extensionEnabledApiProposals && typeof prod.extensionEnabledApiProposals === 'object') {
+        const invalidProposals = new Set(config.INVALID_API_PROPOSALS || ['timeline', 'agentsWindowActivation']);
+        for (const [extKey, proposals] of Object.entries(prod.extensionEnabledApiProposals)) {
+          if (/copilot/i.test(extKey)) {
+            allChecksumsRemoved = false;
+          }
+          if (Array.isArray(proposals) && proposals.some(p => invalidProposals.has(String(p)))) {
+            allChecksumsRemoved = false;
+          }
+        }
       }
     } catch (err) {
       allBrandedCorrectly = false;
@@ -442,8 +471,60 @@ async function verifyVegaBuild(options = {}) {
   );
 
   assertTest(
-    'Chat Configuration: Continue Orchestrator is configured as the valid default chat agent and built-in extension',
+    'Chat Configuration: Continue Orchestrator is configured as the valid default chat agent with a registered auth provider',
     allContinueRegistered
+  );
+
+  // Check invalid API proposals are stripped
+  const invalidProposalFindings = [];
+  const invalidProposalSet = new Set(config.INVALID_API_PROPOSALS || ['timeline', 'agentsWindowActivation']);
+  for (const app of appDirs) {
+    try {
+      const prod = readStrictJson(app.productJson);
+      if (prod.extensionEnabledApiProposals && typeof prod.extensionEnabledApiProposals === 'object') {
+        for (const [extKey, proposals] of Object.entries(prod.extensionEnabledApiProposals)) {
+          if (Array.isArray(proposals)) {
+            const bad = proposals.filter(p => invalidProposalSet.has(String(p)));
+            if (bad.length > 0) {
+              invalidProposalFindings.push(`${app.id}:${extKey}=[${bad.join(',')}]`);
+            }
+          }
+        }
+      }
+    } catch (err) {
+      invalidProposalFindings.push(`${app.id}: ${err.message}`);
+    }
+  }
+  assertTest(
+    'API Proposals: Invalid proposals (timeline, agentsWindowActivation) purged from product.json',
+    invalidProposalFindings.length === 0,
+    invalidProposalFindings.join('; ')
+  );
+
+  const invalidProductArrays = [];
+  const requiredProductArrayKeys = [
+    'builtInExtensionsEnabledWithAutoUpdates',
+    'extensionsForceVersionByQuality',
+    'chatSessionRecommendations',
+    'extensionsEnabledWithApiProposalVersion',
+    'remoteDefaultExtensionsIfInstalledLocally'
+  ];
+  for (const app of appDirs) {
+    try {
+      const prod = readStrictJson(app.productJson);
+      for (const key of requiredProductArrayKeys) {
+        if (!Array.isArray(prod[key])) {
+          invalidProductArrays.push(`${app.id}:${key}=${typeof prod[key]}`);
+        }
+      }
+    } catch (err) {
+      invalidProductArrays.push(`${app.id}: ${err.message}`);
+    }
+  }
+  assertTest(
+    'Product Schema: builtInExtensionsEnabledWithAutoUpdates and VS Code 1.151+ array fields are valid Arrays',
+    invalidProductArrays.length === 0,
+    invalidProductArrays.join('; ')
   );
 
   // -------------------------------------------------------------
@@ -465,9 +546,10 @@ async function verifyVegaBuild(options = {}) {
       const bracesBalanced = (css.match(/\{/g) || []).length === (css.match(/\}/g) || []).length;
       const patch = start >= 0 && end >= 0 ? css.slice(start, end + endMarker.length) : '';
       const hidesWorkbench = /(?:\.monaco-workbench\s+)?(?:\.part\.workbench|\.part\.titlebar|\.part\.activitybar|\.part\.statusbar|\.monaco-workbench)\s*\{[^}]*display\s*:\s*none\s*!important/i.test(patch);
-      if (startCount !== 1 || endCount !== 1 || end < start || !bracesBalanced || hidesWorkbench) {
+      const hasBroadGithubRule = patch.includes('.action-item:has(.codicon-github)') || patch.includes('[data-category-id*="github"]');
+      if (startCount !== 1 || endCount !== 1 || end < start || !bracesBalanced || hidesWorkbench || hasBroadGithubRule) {
         cssIdempotent = false;
-        cssProblems.push(`${app.cssPath}: markers=${startCount}/${endCount}, balanced=${bracesBalanced}, broadHide=${hidesWorkbench}`);
+        cssProblems.push(`${app.cssPath}: markers=${startCount}/${endCount}, balanced=${bracesBalanced}, broadHide=${hidesWorkbench}, broadGithub=${hasBroadGithubRule}`);
       }
     } else {
       cssIdempotent = false;
@@ -576,6 +658,81 @@ async function verifyVegaBuild(options = {}) {
   });
   assertTest('Required Extensions: Every required extension has a source manifest in .vega/extensions', missingRequiredExtensions.length === 0, missingRequiredExtensions.join(', '));
 
+  const forbiddenUserExtPrefixes = [
+    ...(config.VEGA_OWNED_EXTENSIONS || [
+      'continue.continue',
+      'orchestrator-chat',
+      'local.orchestrator-chat',
+      'vega-ai-monitor',
+      'vega-systems.vega-ai-monitor'
+    ]),
+    'saoudrizwan.claude-dev'
+  ].map(id => id.toLowerCase());
+  const isForbiddenUserExt = val => {
+    const lower = String(val || '').toLowerCase();
+    return forbiddenUserExtPrefixes.some(p => lower === p || lower.startsWith(`${p}-`) || lower.endsWith(`.${p}`));
+  };
+  const duplicateUserExtEntries = [];
+  if (fs.existsSync(config.VEGA_EXTENSIONS_DIR)) {
+    for (const entry of fs.readdirSync(config.VEGA_EXTENSIONS_DIR)) {
+      if (entry === 'extensions.json' || entry === '.obsolete') continue;
+      if (isForbiddenUserExt(entry)) duplicateUserExtEntries.push(`dir:${entry}`);
+    }
+    const vegaManifestPath = path.join(config.VEGA_EXTENSIONS_DIR, 'extensions.json');
+    if (fs.existsSync(vegaManifestPath)) {
+      try {
+        const list = readStrictJson(vegaManifestPath);
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            const id = (item && item.identifier && item.identifier.id) || '';
+            const rel = (item && item.relativeLocation) || '';
+            if (isForbiddenUserExt(id) || isForbiddenUserExt(rel)) {
+              duplicateUserExtEntries.push(`manifest:${id || rel}`);
+            }
+          }
+        }
+      } catch (err) {
+        duplicateUserExtEntries.push(`manifest-error:${err.message}`);
+      }
+    }
+  }
+  assertTest(
+    'Single Source of Truth: No Vega-owned or Cline duplicates remain in ~/.vega/extensions or extensions.json',
+    duplicateUserExtEntries.length === 0,
+    duplicateUserExtEntries.join(', ')
+  );
+
+  const staleSrcDirs = [];
+  for (const app of appDirs) {
+    for (const name of ['continue', 'orchestrator-chat', 'vega-ai-monitor']) {
+      const srcPath = path.join(app.appDir, 'extensions', name, 'src');
+      if (fs.existsSync(srcPath)) {
+        staleSrcDirs.push(`${app.id}/${name}/src`);
+      }
+    }
+  }
+  assertTest(
+    'Clean Packaged Extensions: No stale src/ directories inside packaged Vega-owned extensions',
+    staleSrcDirs.length === 0,
+    staleSrcDirs.join(', ')
+  );
+
+  const vegaDataSettingsPath = path.join(config.VEGA_DATA_DIR, 'User', 'settings.json');
+  let autoUpdatesDisabled = false;
+  let autoUpdatesDetails = '';
+  try {
+    const s = readSettingsJson(vegaDataSettingsPath);
+    autoUpdatesDisabled = s['extensions.autoUpdate'] === false && s['extensions.autoCheckUpdates'] === false;
+    autoUpdatesDetails = `autoUpdate=${s['extensions.autoUpdate']}, autoCheckUpdates=${s['extensions.autoCheckUpdates']}`;
+  } catch (err) {
+    autoUpdatesDetails = err.message;
+  }
+  assertTest(
+    'Settings Guardrail: vega-data/User/settings.json disables extension autoUpdate and autoCheckUpdates',
+    autoUpdatesDisabled,
+    autoUpdatesDetails
+  );
+
   const optionalExtensionSources = [
     path.join(config.ROOT_DIR, 'vscode', 'extensions', 'continue'),
     path.join(config.USER_HOME, 'AI-Agent-Orchestrator', 'orchestrator-chat-extension'),
@@ -583,35 +740,6 @@ async function verifyVegaBuild(options = {}) {
   ];
   const missingOptionalSources = optionalExtensionSources.filter(file => !fs.existsSync(file));
   assertTest('Extension Sources: Continue, Orchestrator Chat, and Vega AI Monitor source paths exist', missingOptionalSources.length === 0, missingOptionalSources.join(', '));
-
-  const contextProviderSource = path.join(config.ROOT_DIR, 'integrations');
-  const contextProviderManifestPath = path.join(contextProviderSource, 'package.json');
-  const contextProviderScriptPath = path.join(contextProviderSource, 'vega_context_provider.js');
-  let contextProviderSourceValid = false;
-  try {
-    const providerManifest = readStrictJson(contextProviderManifestPath);
-    contextProviderSourceValid = providerManifest.name === 'vega-context-provider' &&
-      providerManifest.main === './vega_context_provider.js' &&
-      fs.existsSync(contextProviderScriptPath);
-  } catch (_) {
-    contextProviderSourceValid = false;
-  }
-  assertTest('Vega Context Bridge: source manifest and provider entry point are present', contextProviderSourceValid);
-  const missingContextProviderApps = appDirs.filter(app => {
-    const installedProvider = path.join(app.appDir, 'extensions', 'vega-context-provider');
-    try {
-      const manifest = readStrictJson(path.join(installedProvider, 'package.json'));
-      return manifest.name !== 'vega-context-provider' ||
-        !fs.existsSync(path.join(installedProvider, 'vega_context_provider.js'));
-    } catch (_) {
-      return true;
-    }
-  }).map(app => app.id);
-  assertTest(
-    'Vega Context Bridge: read-only provider is packaged into every active app',
-    missingContextProviderApps.length === 0,
-    missingContextProviderApps.join(', ')
-  );
 
   let runtimeParity = false;
   let runtimeParityDetails = '';

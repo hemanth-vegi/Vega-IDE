@@ -23,17 +23,15 @@ const VEGA_CSS_BLOCK = `${VEGA_CSS_START}
 .monaco-workbench .part.editor .gettingStartedContainer .walkthroughs-column,
 .monaco-workbench .part.editor .gettingStartedContainer .getting-started-category[data-category-id*="copilot"],
 .monaco-workbench .part.editor .gettingStartedContainer .footer,
-.monaco-workbench .part.editor .gettingStartedContainer button[title*="GitHub"],
+.monaco-workbench .part.editor .gettingStartedContainer button[title*="GitHub Copilot"],
 .monaco-workbench .part.titlebar .command-center .action-item:has(.codicon-copilot),
 .monaco-workbench .part.titlebar .window-controls-container ~ .action-toolbar,
 .monaco-workbench .part.titlebar a.action-label[aria-label*="Sign in"],
 .monaco-workbench .part.titlebar .Badge-sign-in,
 .monaco-workbench [data-category-id*="copilot"],
-.monaco-workbench [data-category-id*="github"],
 .monaco-workbench .gettingStartedCategory:has([data-category-id*="copilot"]),
 .monaco-workbench .getting-started-category[data-category-id*="copilot"],
 .monaco-workbench .action-item:has(.codicon-copilot),
-.monaco-workbench .action-item:has(.codicon-github),
 .monaco-workbench .action-item:has([aria-label*="Sign in"]),
 .monaco-workbench .action-item:has([aria-label*="Copilot"]),
 .monaco-workbench .codicon-copilot,
@@ -237,6 +235,7 @@ mcpServers:
   // - github.gitAuthentication: Disables automatic GitHub OAuth popups for local Git repositories
   // - telemetry.telemetryLevel: Disables telemetry transmission
   // - sync.enable: Disables Microsoft cloud settings sync
+  // - extensions.autoUpdate / autoCheckUpdates: Stops Open VSX SignatureVerificationInternal crashes
   const developerSettings = {
     "window.menuBarVisibility": "classic",
     "window.commandCenter": true,
@@ -246,6 +245,8 @@ mcpServers:
     "telemetry.telemetryLevel": "off",
     "sync.enable": false,
     "github.gitAuthentication": false,
+    "extensions.autoUpdate": false,
+    "extensions.autoCheckUpdates": false,
     "extensions.ignoreRecommendations": true,
     "workbench.tips.enabled": false,
     "python.defaultInterpreterPath": pythonExe,

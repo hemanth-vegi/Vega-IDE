@@ -10,6 +10,29 @@ const path = require('path');
 const cp = require('child_process');
 const config = require('./vega.config.js');
 
+const VEGA_OWNED_IDS = new Set((config.VEGA_OWNED_EXTENSIONS || [
+  'continue.continue',
+  'orchestrator-chat',
+  'local.orchestrator-chat',
+  'vega-ai-monitor',
+  'vega-systems.vega-ai-monitor'
+]).map(id => id.toLowerCase()));
+
+const REMOVED_FROM_USER_EXT_PREFIXES = [
+  ...VEGA_OWNED_IDS,
+  'saoudrizwan.claude-dev'
+];
+
+function isOwnedOrRemovedUserExtension(nameOrId) {
+  const lower = String(nameOrId || '').toLowerCase();
+  if (!lower) return false;
+  return REMOVED_FROM_USER_EXT_PREFIXES.some(prefix =>
+    lower === prefix ||
+    lower.startsWith(`${prefix}-`) ||
+    lower.endsWith(`.${prefix}`)
+  );
+}
+
 function syncEssentialExtensions(options = {}) {
   const verbose = options.verbose !== false;
   if (verbose) console.log('=== PHASE: SYNCING ESSENTIAL EXTENSIONS ===');
@@ -21,7 +44,18 @@ function syncEssentialExtensions(options = {}) {
     fs.mkdirSync(destDir, { recursive: true });
   }
 
-  const requiredIds = config.REQUIRED_EXTENSIONS;
+  // Strictly clean duplicate Vega-owned extensions and removed bloat (e.g. Cline)
+  // from ~/.vega/extensions ONLY (never touching ~/.vscode/extensions).
+  for (const entry of fs.readdirSync(destDir)) {
+    if (entry === 'extensions.json' || entry === '.obsolete') continue;
+    if (isOwnedOrRemovedUserExtension(entry)) {
+      const fullPath = path.join(destDir, entry);
+      fs.rmSync(fullPath, { recursive: true, force: true });
+      if (verbose) console.log(`[REMOVED DUPLICATE/OBSOLETE FROM .VEGA] ${entry}`);
+    }
+  }
+
+  const requiredIds = config.REQUIRED_EXTENSIONS.filter(id => !isOwnedOrRemovedUserExtension(id));
   const srcEntries = fs.existsSync(srcDir) ? fs.readdirSync(srcDir) : [];
   const destEntries = fs.readdirSync(destDir);
   const foundMap = {};
@@ -84,6 +118,21 @@ function syncEssentialExtensions(options = {}) {
     } catch (err) {
       throw new Error(`Could not read source extension manifest ${srcExtJsonPath}: ${err.message}`, { cause: err });
     }
+  }
+
+  // Drop duplicate Vega-owned / removed extension entries and orphaned entries for them
+  const beforeCount = vegaList.length;
+  vegaList = vegaList.filter(item => {
+    const existingId = (item && item.identifier && item.identifier.id) || '';
+    const rel = (item && item.relativeLocation) || '';
+    if (isOwnedOrRemovedUserExtension(existingId) || isOwnedOrRemovedUserExtension(rel)) {
+      if (verbose) console.log(`[PRUNED FROM MANIFEST] ${existingId || rel}`);
+      return false;
+    }
+    return true;
+  });
+  if (verbose && vegaList.length !== beforeCount) {
+    console.log(`[MANIFEST CLEANED] Removed ${beforeCount - vegaList.length} duplicate/removed entries.`);
   }
 
   const currentDestEntries = fs.readdirSync(destDir);

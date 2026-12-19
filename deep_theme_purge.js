@@ -123,6 +123,76 @@ const VEGA_THEME_COLORS = {
   "peekViewResult.selectionBackground": "#e11d4840"
 };
 
+function stripJsonComments(source) {
+  let output = '';
+  let inString = false;
+  let escaped = false;
+  let lineComment = false;
+  let blockComment = false;
+  for (let index = 0; index < source.length; index += 1) {
+    const character = source[index];
+    const next = source[index + 1];
+    if (lineComment) {
+      if (character === '\n' || character === '\r') {
+        lineComment = false;
+        output += character;
+      }
+      continue;
+    }
+    if (blockComment) {
+      if (character === '*' && next === '/') {
+        blockComment = false;
+        index += 1;
+      }
+      continue;
+    }
+    if (inString) {
+      output += character;
+      if (escaped) escaped = false;
+      else if (character === '\\') escaped = true;
+      else if (character === '"') inString = false;
+      continue;
+    }
+    if (character === '"') {
+      inString = true;
+      output += character;
+    } else if (character === '/' && next === '/') {
+      lineComment = true;
+      index += 1;
+    } else if (character === '/' && next === '*') {
+      blockComment = true;
+      index += 1;
+    } else output += character;
+  }
+  return output;
+}
+
+function parseJsonc(source) {
+  const withoutComments = stripJsonComments(source);
+  let output = '';
+  let inString = false;
+  let escaped = false;
+  for (let index = 0; index < withoutComments.length; index += 1) {
+    const character = withoutComments[index];
+    if (inString) {
+      output += character;
+      if (escaped) escaped = false;
+      else if (character === '\\') escaped = true;
+      else if (character === '"') inString = false;
+      continue;
+    }
+    if (character === '"') {
+      inString = true;
+      output += character;
+    } else if (character === ',') {
+      let next = index + 1;
+      while (next < withoutComments.length && /\s/.test(withoutComments[next])) next += 1;
+      if (withoutComments[next] !== '}' && withoutComments[next] !== ']') output += character;
+    } else output += character;
+  }
+  return JSON.parse(output);
+}
+
 function deepThemePurge(options = {}) {
   const verbose = options.verbose !== false;
   if (verbose) console.log('=== PHASE: DEEP THEME PURGE & BLUE ERADICATION ===');
@@ -167,7 +237,7 @@ function deepThemePurge(options = {}) {
     if (fs.existsSync(sFile)) {
       try {
         const content = fs.readFileSync(sFile, 'utf8').trim();
-        if (content) settings = JSON.parse(content);
+        if (content) settings = parseJsonc(content);
       } catch (e) {
         throw new Error(`Could not parse settings file ${sFile}: ${e.message}`, { cause: e });
       }

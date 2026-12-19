@@ -163,8 +163,8 @@ const PRODUCT_BRANDING = {
     upgradePlanUrl: 'https://continue.dev',
     signUpUrl: 'https://continue.dev',
     provider: {
-      default: { id: 'orchestrator', name: 'Vega Orchestrator' },
-      enterprise: { id: 'orchestrator', name: 'Vega Orchestrator' }
+      default: { id: 'github', name: 'GitHub' },
+      enterprise: { id: 'github-enterprise', name: 'GitHub Enterprise' }
     },
     providerUriSetting: 'continue.uri',
     providerScopes: [[]],
@@ -177,19 +177,27 @@ const PRODUCT_BRANDING = {
     "chatWelcomeView",
     "walkthroughs",
     "chatParticipantRegistry",
-    "chatSessionRecommendations",
-    "copilotVersions"
+    "copilotVersions",
+    "aiGeneratedWorkspaceTrust",
+    "inheritAuthAccountPreference"
   ]
 };
 
 // 5. Extensions Single Source of Truth
-const REQUIRED_EXTENSIONS = [
-  // AI & Orchestrator Stack
+const VEGA_OWNED_EXTENSIONS = [
   'continue.continue',
-  'saoudrizwan.claude-dev',
   'orchestrator-chat',
+  'local.orchestrator-chat',
   'vega-ai-monitor',
+  'vega-systems.vega-ai-monitor'
+];
 
+const INVALID_API_PROPOSALS = [
+  'timeline',
+  'agentsWindowActivation'
+];
+
+const REQUIRED_EXTENSIONS = [
   // Phase A: Core Daily Stack
   'charliermarsh.ruff',
   'redhat.vscode-yaml',
@@ -224,6 +232,7 @@ const BLOAT_PATTERNS = [
   'github.copilot-chat',
   'github.copilot-for-azure',
   'eowl.copilot-adapter',
+  'saoudrizwan.claude-dev',
   'amazonwebservices.amazon-q-vscode',
   'visualstudioexptteam.vscodeintellicode',
   'visualstudioexptteam.intellicode-api-usage-examples',
@@ -282,17 +291,66 @@ function patchProductJson(filePath) {
   prod.win32AppUserModelId = PRODUCT_BRANDING.win32AppUserModelId;
   prod.win32ShellNameShort = PRODUCT_BRANDING.win32ShellNameShort;
   prod.extensionsGallery = { ...PRODUCT_BRANDING.extensionsGallery };
-  prod.defaultChatAgent = { ...PRODUCT_BRANDING.defaultChatAgent };
+  prod.defaultChatAgent = JSON.parse(JSON.stringify(PRODUCT_BRANDING.defaultChatAgent));
 
   // Remove checksums and unwanted copilot keys
   for (const k of PRODUCT_BRANDING.keysToDelete) {
     delete prod[k];
   }
 
+  // Scrub nested Microsoft Copilot chat/extension entries
+  if (prod.extensionProperties && typeof prod.extensionProperties === 'object') {
+    for (const extKey of Object.keys(prod.extensionProperties)) {
+      if (/copilot/i.test(extKey)) delete prod.extensionProperties[extKey];
+    }
+  }
+  if (prod.extensionConfigurationPolicy && typeof prod.extensionConfigurationPolicy === 'object') {
+    for (const polKey of Object.keys(prod.extensionConfigurationPolicy)) {
+      if (/copilot/i.test(polKey)) delete prod.extensionConfigurationPolicy[polKey];
+    }
+  }
+  if (prod.extensionEnabledApiProposals && typeof prod.extensionEnabledApiProposals === 'object') {
+    const invalidProposals = new Set(INVALID_API_PROPOSALS);
+    for (const [extKey, proposals] of Object.entries(prod.extensionEnabledApiProposals)) {
+      if (/copilot/i.test(extKey)) {
+        delete prod.extensionEnabledApiProposals[extKey];
+        continue;
+      }
+      if (Array.isArray(proposals)) {
+        prod.extensionEnabledApiProposals[extKey] = proposals.filter(
+          proposal => !invalidProposals.has(String(proposal))
+        );
+      }
+    }
+  }
+  prod.builtInExtensionsEnabledWithAutoUpdates = Array.isArray(prod.builtInExtensionsEnabledWithAutoUpdates)
+    ? prod.builtInExtensionsEnabledWithAutoUpdates.filter(id => !/copilot/i.test(String(id)))
+    : [];
+  prod.extensionsForceVersionByQuality = Array.isArray(prod.extensionsForceVersionByQuality)
+    ? prod.extensionsForceVersionByQuality.filter(id => !/copilot/i.test(String(id)))
+    : [];
+  prod.chatSessionRecommendations = [];
+  prod.extensionsEnabledWithApiProposalVersion = Array.isArray(prod.extensionsEnabledWithApiProposalVersion)
+    ? prod.extensionsEnabledWithApiProposalVersion.filter(id => !/copilot/i.test(String(id)))
+    : [];
+  prod.remoteDefaultExtensionsIfInstalledLocally = Array.isArray(prod.remoteDefaultExtensionsIfInstalledLocally)
+    ? prod.remoteDefaultExtensionsIfInstalledLocally.filter(id => !/copilot/i.test(String(id)))
+    : [];
+  if (prod.trustedExtensionAuthAccess && typeof prod.trustedExtensionAuthAccess === 'object') {
+    for (const [provider, entries] of Object.entries(prod.trustedExtensionAuthAccess)) {
+      if (Array.isArray(entries)) {
+        prod.trustedExtensionAuthAccess[provider] = entries.filter(id => !/copilot/i.test(String(id)));
+      }
+    }
+  }
+
   // Register continue in builtInExtensions
   if (!Array.isArray(prod.builtInExtensions)) {
     prod.builtInExtensions = [];
   }
+  prod.builtInExtensions = prod.builtInExtensions.filter(
+    e => !/copilot/i.test(String((e && e.name) || ''))
+  );
   if (!prod.builtInExtensions.some(e => e.name === 'continue')) {
     prod.builtInExtensions.push({
       name: "continue",
@@ -427,6 +485,8 @@ module.exports = {
   VEGA_EXTENSIONS_DIR,
   VSCODE_EXTENSIONS_DIR,
   PRODUCT_BRANDING,
+  VEGA_OWNED_EXTENSIONS,
+  INVALID_API_PROPOSALS,
   REQUIRED_EXTENSIONS,
   BLOAT_PATTERNS,
   resolvePythonInterpreter,
