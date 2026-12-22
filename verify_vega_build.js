@@ -216,11 +216,12 @@ async function verifyVegaBuild(options = {}) {
   let continueYamlNoMojibake = false;
   if (fs.existsSync(continueYamlPath)) {
     const rawYaml = fs.readFileSync(continueYamlPath, 'utf8');
-    continueYamlNoMojibake = !rawYaml.includes(MOJIBAKE_LIGHTNING) && (rawYaml.includes('\u26A1') || rawYaml.includes('Auto-Failover Orchestrator'));
+    const hasBranding = ['Vega IDE Models', 'Auto-Failover Orchestrator', '\u26A1'].some(brand => rawYaml.includes(brand));
+    continueYamlNoMojibake = hasBranding && !rawYaml.includes(MOJIBAKE_LIGHTNING) && !rawYaml.includes('\uFFFD');
   }
 
   assertTest(
-    'Encoding: .continue/config.yaml contains clean UTF-8 Orchestrator branding and zero Mojibake',
+    'Encoding: .continue/config.yaml contains clean UTF-8 Vega/Orchestrator branding and zero Mojibake',
     continueYamlNoMojibake
   );
 

@@ -7,10 +7,7 @@ const cp = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const { recoverOrchestratorLock, isProcessAlive } = require(path.join(ROOT, 'orchestrator_lock.js'));
-const {
-  recoverStaleOrchestratorLock,
-  resetOrchestratorRunState,
-} = require(path.join(
+const { resetOrchestratorRunState } = require(path.join(
   ROOT,
   'vscode-win32-x64',
   'resources',
@@ -143,32 +140,33 @@ test('Lock Recovery CLI: --force-unlock explicitly clears stuck lock and resets 
   }
 });
 
-test('Extension chatBackend: recoverStaleOrchestratorLock clears dead PID and guards live PID', async () => {
+test('Extension chatBackend: resetOrchestratorRunState clears the lock and resets a stuck run to idle', async () => {
   const env = makeTempStateEnv();
   try {
-    // 1. Dead PID -> recovered automatically
+    // Stale-vs-live PID protection lives in orchestrator_lock.js and is covered above;
+    // the extension only exposes the explicit, user-triggered reset.
     fs.writeFileSync(env.lockPath, '\0', 'utf8');
     fs.writeFileSync(env.metaPath, JSON.stringify({ pid: 999999, heartbeat: 1 }), 'utf8');
-    const deadRes = await recoverStaleOrchestratorLock(env.scriptPath, {
-      pidAliveProbe: () => false,
-    });
-    assert.equal(deadRes.recovered, true);
-    assert.equal(deadRes.active, false);
-    assert.equal(fs.existsSync(env.metaPath), false);
+    fs.writeFileSync(env.latestPath, JSON.stringify({
+      status: 'running',
+      run_id: 'stuck-run',
+      active_agent: 'agent-a',
+      events: [{ event_id: 4 }],
+    }), 'utf8');
 
-    // 2. Live PID -> protected unless forceUnlock
-    fs.writeFileSync(env.lockPath, '\0', 'utf8');
-    fs.writeFileSync(env.metaPath, JSON.stringify({ pid: process.pid, heartbeat: Date.now() / 1000 }), 'utf8');
-    const liveRes = await recoverStaleOrchestratorLock(env.scriptPath);
-    assert.equal(liveRes.recovered, false);
-    assert.equal(liveRes.active, true);
-    assert.equal(fs.existsSync(env.metaPath), true);
-
-    // 3. Explicit resetOrchestratorRunState force-clears
-    const resetRes = await resetOrchestratorRunState(env.scriptPath, { forceUnlock: true });
+    const resetRes = await resetOrchestratorRunState(env.scriptPath);
     assert.equal(resetRes.success, true);
     assert.equal(fs.existsSync(env.metaPath), false);
     assert.equal(fs.existsSync(env.lockPath), false);
+    const updated = JSON.parse(fs.readFileSync(env.latestPath, 'utf8'));
+    assert.equal(updated.status, 'idle');
+    assert.equal(updated.previous_status, 'running');
+    assert.equal(updated.active_agent, undefined);
+    assert.equal(updated.latest_event.event_type, 'run_reset');
+    assert.equal(updated.latest_event.event_id, 5);
+
+    // Resetting again with no lock present is harmless.
+    assert.equal((await resetOrchestratorRunState(env.scriptPath)).success, true);
   } finally {
     fs.rmSync(env.base, { recursive: true, force: true });
   }

@@ -5,14 +5,66 @@ const path = require('node:path');
 const cp = require('node:child_process');
 const os = require('node:os');
 
-const ORCH_DIR = 'C:\\Users\\heman\\AI-Agent-Orchestrator';
-const ORCH_SCRIPT = path.join(ORCH_DIR, 'orchestrator.py');
+const SOURCE_DIR = process.env.VEGA_ORCHESTRATOR_DIR || path.join(os.homedir(), 'AI-Agent-Orchestrator');
+const PYTHON = 'python';
+
+// Real orchestrator code in a throwaway folder with one offline agent, so these
+// tests never touch the live run state or send anything to a cloud model.
+const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-run-state-'));
+const ORCH_DIR = path.join(SANDBOX, 'orchestrator');
+const WORKSPACE_DIR = path.join(SANDBOX, 'project');
 const STATE_DIR = path.join(ORCH_DIR, 'state');
-const LOCK_FILE = path.join(STATE_DIR, 'orchestrator.run.lock');
 const META_FILE = path.join(STATE_DIR, 'orchestrator.run.lock.meta');
 const LATEST_FILE = path.join(STATE_DIR, 'latest.json');
-const WORKSPACE_DIR = 'C:\\Users\\heman\\AI-Agent-Workspace';
-const PYTHON = 'python';
+const ORCH_SCRIPT = path.join(ORCH_DIR, 'run_offline.py');
+
+fs.mkdirSync(STATE_DIR, { recursive: true });
+fs.mkdirSync(WORKSPACE_DIR);
+for (const file of [
+  'orchestrator.py',
+  'safety_guard.py',
+  'provider_policy.py',
+  'workspace_guard.py',
+  'orchestrator_runtime.py',
+  'target_resolver.py',
+  'agent_health.py',
+]) {
+  fs.copyFileSync(path.join(SOURCE_DIR, file), path.join(ORCH_DIR, file));
+}
+const MOCK_AGENT = path.join(ORCH_DIR, 'mock_acp_agent.py');
+fs.copyFileSync(
+  path.join(SOURCE_DIR, 'orchestrator-chat-extension', 'test', 'fixtures', 'mock_acp_agent.py'),
+  MOCK_AGENT,
+);
+// The mock agent is not a known provider, so only this entry point lets it past the cost gate.
+fs.writeFileSync(ORCH_SCRIPT, [
+  'import orchestrator',
+  'orchestrator.is_zero_cost_agent = lambda *a, **k: (True, "offline test agent")',
+  'raise SystemExit(orchestrator.main())',
+  '',
+].join('\n'), 'utf8');
+fs.writeFileSync(path.join(ORCH_DIR, 'config.json'), JSON.stringify({
+  project_path: WORKSPACE_DIR,
+  agents: [{
+    name: 'cline-test-openrouter-offline',
+    label: 'Offline test agent',
+    type: 'acp',
+    enabled: true,
+    zero_cost_only: true,
+    command: cp.execFileSync(PYTHON, ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim(),
+    args: [MOCK_AGENT, 'complete', path.join(SANDBOX, 'prompt.txt')],
+    timeout_seconds: 10,
+  }],
+  safety: {
+    paid_fallback: false,
+    auto_approve_tools: false,
+    persist_tool_approvals: false,
+    continue_after_user_denial: false,
+    project_mutation_requires_confirmation: true,
+  },
+}, null, 2), 'utf8');
+
+test.after(() => fs.rmSync(SANDBOX, { recursive: true, force: true }));
 
 function createPayload(task = 'hi') {
   const runId = `test-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -43,7 +95,7 @@ test('Orchestrator Run-State Lifecycle: 1. Normal run acquires lock, executes, a
     });
 
     assert.equal(res.status, 0, `Expected exit 0, got ${res.status}. Stderr: ${res.stderr}`);
-    assert.match(res.stdout, /Hello!|assist|COMPLETE/i, 'Output should stream a clean greeting response');
+    assert.match(res.stdout, /OFFLINE_AGENT_COMPLETE/, 'Output should stream the agent reply');
     assert.doesNotMatch(res.stderr, /Another orchestrator run is active/i, 'No lock collision error');
 
     // Verify lock metadata was cleanly unlinked after run
@@ -129,7 +181,7 @@ test('Orchestrator Run-State Lifecycle: 4. Stale lock auto-recovers when owner P
     });
 
     assert.equal(res.status, 0, `Expected auto-recovery and exit 0, got ${res.status}. Stderr: ${res.stderr}`);
-    assert.match(res.stdout, /Hello!|assist|COMPLETE/i, 'Should stream reply normally');
+    assert.match(res.stdout, /OFFLINE_AGENT_COMPLETE/, 'Should stream reply normally');
     assert.doesNotMatch(res.stderr, /Another orchestrator run is active/i, 'Should auto-recover without throwing lock error');
     assert.equal(fs.existsSync(META_FILE), false, 'Meta file should be cleanly removed after successful run');
   } finally {
