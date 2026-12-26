@@ -7,18 +7,16 @@ const cp = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const { recoverOrchestratorLock, isProcessAlive } = require(path.join(ROOT, 'orchestrator_lock.js'));
+const config = require(path.join(ROOT, 'vega.config.js'));
+const activeAppDir = config.getActiveAppDirs()[0]?.appDir || path.join(ROOT, 'vscode-win32-x64', 'resources', 'app');
 const { resetOrchestratorRunState } = require(path.join(
-  ROOT,
-  'vscode-win32-x64',
-  'resources',
-  'app',
+  activeAppDir,
   'extensions',
   'orchestrator-chat',
   'out',
   'src',
   'chatBackend.js',
 ));
-const config = require(path.join(ROOT, 'vega.config.js'));
 
 function makeTempStateEnv() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'vega-lock-test-'));

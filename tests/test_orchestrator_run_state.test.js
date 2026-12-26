@@ -22,6 +22,8 @@ fs.mkdirSync(STATE_DIR, { recursive: true });
 fs.mkdirSync(WORKSPACE_DIR);
 for (const file of [
   'orchestrator.py',
+  'project_tests.py',
+  'provider_streaming.py',
   'safety_guard.py',
   'provider_policy.py',
   'workspace_guard.py',

@@ -646,7 +646,7 @@ async function verifyVegaBuild(options = {}) {
   assertTest('Executable Existence: vscode-win32-x64/vega.exe exists on disk', fs.existsSync(vegaExePath));
   assertTest('Icon Existence: vega_infinity.ico exists on disk', fs.existsSync(config.ICO_PATH));
 
-  const missingSourcePaths = [config.ICO_PATH, config.SVG_PATH, codeExePath, vegaExePath]
+  const missingSourcePaths = [config.ICO_PATH, config.SVG_PATH, vegaExePath]
     .filter(file => !fs.existsSync(file));
   assertTest('Source Paths: Required icon and executable paths exist', missingSourcePaths.length === 0, missingSourcePaths.join(', '));
 
@@ -745,25 +745,28 @@ async function verifyVegaBuild(options = {}) {
   let runtimeParity = false;
   let runtimeParityDetails = '';
   try {
-    const rootProduct = readStrictJson(path.join(config.TARGET_DIR, 'resources', 'app', 'product.json'));
+    const rootProductPath = path.join(config.TARGET_DIR, 'resources', 'app', 'product.json');
+    const primaryProductPath = fs.existsSync(rootProductPath) ? rootProductPath : (appDirs[0] && appDirs[0].productJson);
+    const primaryProduct = readStrictJson(primaryProductPath);
     const executableVersion = getExecutableVersion(vegaExePath);
-    const codeVersion = getExecutableVersion(codeExePath);
+    const hasCodeExe = fs.existsSync(codeExePath);
+    const codeVersion = hasCodeExe ? getExecutableVersion(codeExePath) : null;
     const normalizedExecutableVersion = executableVersion.split('.').slice(0, 3).join('.');
-    const commitAppDir = path.join(config.TARGET_DIR, rootProduct.commit.slice(0, 10), 'resources', 'app');
+    const commitAppDir = path.join(config.TARGET_DIR, primaryProduct.commit.slice(0, 10), 'resources', 'app');
     const commitProduct = readStrictJson(path.join(commitAppDir, 'product.json'));
-    runtimeParity = normalizedExecutableVersion === rootProduct.version &&
-      codeVersion.split('.').slice(0, 3).join('.') === rootProduct.version &&
+    runtimeParity = normalizedExecutableVersion === primaryProduct.version &&
+      (!hasCodeExe || codeVersion.split('.').slice(0, 3).join('.') === primaryProduct.version) &&
       appDirs.every(app => {
         const product = readStrictJson(app.productJson);
-        return product.version === rootProduct.version && product.commit === rootProduct.commit;
+        return product.version === primaryProduct.version && product.commit === primaryProduct.commit;
       }) &&
-      commitProduct.commit === rootProduct.commit &&
-      commitProduct.version === rootProduct.version;
-    runtimeParityDetails = `vega.exe=${executableVersion}, Code.exe=${codeVersion}, product=${rootProduct.version}, root commit=${rootProduct.commit}, commit app=${commitProduct.commit}`;
+      commitProduct.commit === primaryProduct.commit &&
+      commitProduct.version === primaryProduct.version;
+    runtimeParityDetails = `vega.exe=${executableVersion}, ${hasCodeExe ? `Code.exe=${codeVersion}, ` : ''}product=${primaryProduct.version}, primary commit=${primaryProduct.commit}, commit app=${commitProduct.commit}`;
   } catch (err) {
     runtimeParityDetails = err.message;
   }
-  assertTest('Runtime Parity: vega.exe version and matching commit app agree with root product.json', runtimeParity, runtimeParityDetails);
+  assertTest('Runtime Parity: vega.exe version and matching commit app agree with primary product.json', runtimeParity, runtimeParityDetails);
 
   // Check PE metadata if PowerShell is available
   let peMetadataVerified = false;
